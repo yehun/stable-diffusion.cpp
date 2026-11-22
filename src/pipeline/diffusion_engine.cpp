@@ -955,6 +955,11 @@ bool StableDiffusionGGML::init(const sd_ctx_params_t* sd_ctx_params) {
     }
 
     ggml_log_set(sd_ggml_log_callback, nullptr);
+    // GGML_ASSERT 失败默认 fprintf(stderr)+abort：Windows GUI 下 stderr 不可见，
+    // 表现为「无任何日志直接崩」。路由到 sd 日志链（→ Rust 日志文件），abort 前留痕。
+    ggml_set_abort_callback([](const char* message) {
+        LOG_ERROR("ggml abort: %s", message);
+    });
 
     model_manager = std::make_shared<ModelManager>();
     model_manager->set_n_threads(n_threads);

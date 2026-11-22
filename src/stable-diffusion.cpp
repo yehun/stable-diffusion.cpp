@@ -651,15 +651,24 @@ sd_ctx_t* new_sd_ctx(const sd_ctx_params_t* sd_ctx_params) {
         return nullptr;
     }
 
-    sd_ctx->sd = new StableDiffusionGGML();
-    if (sd_ctx->sd == nullptr) {
-        free(sd_ctx);
-        return nullptr;
-    }
-
-    if (!sd_ctx->sd->init(sd_ctx_params)) {
-        delete sd_ctx->sd;
-        sd_ctx->sd = nullptr;
+    sd_ctx->sd = nullptr;
+    // 加载链路（ModelLoader / backend_manager / ggml 初始化）内部有 throw
+    //（量化不支持、bad_alloc 等），此处是 C ABI 边界 —— 异常穿出到外部
+    // 语言绑定（Rust 等）会直接终止进程。必须在此收敛为返回 nullptr。
+    try {
+        sd_ctx->sd = new StableDiffusionGGML();
+        if (!sd_ctx->sd->init(sd_ctx_params)) {
+            delete sd_ctx->sd;
+            sd_ctx->sd = nullptr;
+            free(sd_ctx);
+            return nullptr;
+        }
+    } catch (const std::exception& e) {
+        LOG_ERROR("model init failed: %s", e.what());
+        if (sd_ctx->sd != nullptr) {
+            delete sd_ctx->sd;
+            sd_ctx->sd = nullptr;
+        }
         free(sd_ctx);
         return nullptr;
     }

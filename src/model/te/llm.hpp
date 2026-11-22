@@ -1339,6 +1339,11 @@ namespace LLM {
               num_grid_per_side(vision_params.num_position_embeddings > 0 ? static_cast<int>(std::sqrt(vision_params.num_position_embeddings)) : 0),
               fullatt_block_indexes(vision_params.fullatt_block_indexes),
               deepstack_visual_indexes(vision_params.deepstack_visual_indexes) {
+            LOG_INFO("vision model: constructing (arch=%d, layers=%d, hidden=%d, split_patch_embed=%d)",
+                     (int)vision_params.arch,
+                     vision_params.num_layers,
+                     (int)vision_params.hidden_size,
+                     (int)vision_params.split_patch_embed);
             blocks["patch_embed"] = std::shared_ptr<GGMLBlock>(new VisionPatchEmbed(vision_params.split_patch_embed,
                                                                                     arch_,
                                                                                     vision_params.patch_size,
@@ -2437,8 +2442,14 @@ namespace LLM {
                     LOG_VERBOSE("llama.cpp style vision weight");
                 }
             }
+            LOG_INFO("llm runner: constructing model blocks (arch=%s, layers=%d, vision=%d)",
+                     llm_arch_to_str[static_cast<int>(config.arch)],
+                     (int)config.num_layers,
+                     (int)enable_vision);
             model = LLM(config, enable_vision, config.llama_cpp_style);
+            LOG_INFO("llm runner: model blocks constructed, initializing params");
             model.init(params_ctx, tensor_storage_map, prefix);
+            LOG_INFO("llm runner: init done (%zu params tensors)", model.get_params_num());
         }
 
         std::string get_desc() override {
