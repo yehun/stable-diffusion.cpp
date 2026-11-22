@@ -1,0 +1,16 @@
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+# clang-19 交叉编译 mingw 目标 —— 用于对照 gcc-14-win32 的代码生成差异
+# （Windows 加载崩溃的头号嫌疑是 gcc-14 codegen，见 docs/20261122 调试手册 §4）
+set(CMAKE_C_COMPILER /usr/lib/llvm-19/bin/clang)
+set(CMAKE_CXX_COMPILER /usr/lib/llvm-19/bin/clang++)
+set(CMAKE_C_FLAGS_INIT "--target=x86_64-w64-mingw32")
+set(CMAKE_C_COMPILER_ARG1 "--target=x86_64-w64-mingw32")
+set(CMAKE_CXX_COMPILER_ARG1 "--target=x86_64-w64-mingw32")
+set(CMAKE_CXX_FLAGS_INIT "--target=x86_64-w64-mingw32")
+set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
+set(CMAKE_FIND_ROOT_PATH /usr/x86_64-w64-mingw32 /home/yehun/.local/spirv-headers /home/yehun/.workbuddy/tmp/vulkan-win)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
