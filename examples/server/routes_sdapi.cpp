@@ -602,6 +602,7 @@ void register_sdapi_endpoints(httplib::Server& svr, ServerRuntime& rt) {
                 std::lock_guard<std::mutex> lock(*runtime->sd_ctx_mutex);
                 const bool detailing = request.adetailer_enabled && !runtime->default_gen_params->ad_model_path.empty();
                 SDAPIPreviewGuard preview_guard(id_task, img_gen_params, img2img ? "img2img" : "txt2img", detailing);
+                sd_cancel_generation(runtime->sd_ctx, SD_CANCEL_RESET);
                 sd_image_generation_result_t* generated = nullptr;
                 generate_image(runtime->sd_ctx, &img_gen_params, &generated);
                 results.adopt(generated, runtime->ctx_params->lora_model_dir);

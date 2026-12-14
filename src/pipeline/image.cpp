@@ -178,6 +178,11 @@ namespace sd::pipeline {
                                                                                   SamplePlan* plan,
                                                                                   const RefImageParams& ref_image_params) {
         int64_t prepare_start_ms = ggml_time_ms();
+        auto cancelled           = [&]() { return sd->get_cancel_flag() == SD_CANCEL_ALL; };
+        if (cancelled()) {
+            LOG_INFO("generation cancelled before latent preparation");
+            return std::nullopt;
+        }
 
         sd::Tensor<float> init_image_tensor;
         sd::Tensor<float> control_image_tensor;
@@ -281,7 +286,15 @@ namespace sd::pipeline {
                 init_latent = sd->generate_init_latent(request->width, request->height);
             }
         } else {
+            if (cancelled()) {
+                LOG_INFO("generation cancelled before init image encode");
+                return std::nullopt;
+            }
             init_latent = sd->encode_first_stage(init_image_tensor);
+            if (cancelled()) {
+                LOG_INFO("generation cancelled during init image encode");
+                return std::nullopt;
+            }
             if (init_latent.empty()) {
                 LOG_ERROR("failed to encode init image");
                 return std::nullopt;
@@ -316,7 +329,15 @@ namespace sd::pipeline {
                 LOG_WARN("control image provided but the z-image model has no control net; ignoring");
                 control_image_tensor = {};
             } else {
+                if (cancelled()) {
+                    LOG_INFO("generation cancelled before control image encode");
+                    return std::nullopt;
+                }
                 control_latent = sd->encode_first_stage(control_image_tensor);
+                if (cancelled()) {
+                    LOG_INFO("generation cancelled during control image encode");
+                    return std::nullopt;
+                }
                 if (control_latent.empty()) {
                     LOG_ERROR("failed to encode control image");
                     return std::nullopt;
@@ -326,6 +347,10 @@ namespace sd::pipeline {
 
         std::vector<sd::Tensor<float>> ref_images;
         for (int i = 0; i < sd_img_gen_params->ref_images_count; i++) {
+            if (cancelled()) {
+                LOG_INFO("generation cancelled while preparing reference images");
+                return std::nullopt;
+            }
             ref_images.push_back(ensure_image_tensor_channels(sd_image_to_tensor(sd_img_gen_params->ref_images[i]),
                                                               image_channels));
         }
@@ -349,6 +374,10 @@ namespace sd::pipeline {
         for (size_t i = 0; i < ref_images.size(); i++) {
             if (skip_vae_encoding) {
                 continue;
+            }
+            if (cancelled()) {
+                LOG_INFO("generation cancelled before reference image %d encode", static_cast<int>(i));
+                return std::nullopt;
             }
             sd::Tensor<float> ref_latent;
             if (sd->version == VERSION_P_H3_IMAGE) {
@@ -401,9 +430,30 @@ namespace sd::pipeline {
             } else {
                 ref_latent = sd->encode_first_stage(ref_images[i]);
             }
+            if (cancelled()) {
+                LOG_INFO("generation cancelled during reference image %d encode", static_cast<int>(i));
+                return std::nullopt;
+            }
             if (ref_latent.empty()) {
                 LOG_ERROR("failed to encode reference image %d", static_cast<int>(i));
                 return std::nullopt;
+            }
+
+            // Per-image pass_to_dit=false / pass_to_dit_scale=f: keep the VLM
+            // semantic conditioning (and the vision-slot layout contract) but
+            // scale the latent handed to the DiT, so the image guides semantics
+            // instead of (or less strongly through) pixels.
+            const float latent_scale = ref_image_params.latent_scale(i);
+            if (latent_scale < 1.0f) {
+                if (latent_scale <= 0.0f) {
+                    LOG_INFO("zeroing DiT latent of reference image %d (per-image pass_to_dit=false)", static_cast<int>(i));
+                    ref_latent = sd::Tensor<float>::zeros_like(ref_latent);
+                } else {
+                    LOG_INFO("scaling DiT latent of reference image %d by %.3f (per-image pass_to_dit_scale)", static_cast<int>(i), latent_scale);
+                    for (int64_t j = 0; j < ref_latent.numel(); ++j) {
+                        ref_latent[j] *= latent_scale;
+                    }
+                }
             }
 
             ref_latents.push_back(std::move(ref_latent));
@@ -423,8 +473,16 @@ namespace sd::pipeline {
 
             if (sd->version != VERSION_FLEX_2) {
                 if (!init_image_tensor.empty()) {
+                    if (cancelled()) {
+                        LOG_INFO("generation cancelled before masked init encode");
+                        return std::nullopt;
+                    }
                     auto masked_image  = ((1.0f - mask_image_tensor) * (init_image_tensor - 0.5f)) + 0.5f;
                     masked_init_latent = sd->encode_first_stage(masked_image);
+                    if (cancelled()) {
+                        LOG_INFO("generation cancelled during masked init encode");
+                        return std::nullopt;
+                    }
                     if (masked_init_latent.empty()) {
                         LOG_ERROR("failed to encode masked init image");
                         return std::nullopt;
@@ -516,6 +574,11 @@ namespace sd::pipeline {
                                                                                 ImageGenerationLatents* latents,
                                                                                 const RefImageParams& ref_image_params) {
         ConditionerRunnerEndOnExit conditioner_runner_end{sd->cond_stage_model.get()};
+        auto cancelled = [&]() { return sd->get_cancel_flag() == SD_CANCEL_ALL; };
+        if (cancelled()) {
+            LOG_INFO("generation cancelled before prompt encoding");
+            return std::nullopt;
+        }
 
         ConditionerParams condition_params;
         condition_params.text      = request->prompt;
@@ -535,7 +598,15 @@ namespace sd::pipeline {
         sd->compute_ip_adapter_tokens(sd_img_gen_params->ip_adapter_image, sd_img_gen_params->ip_adapter_strength);
         int64_t prepare_start_ms         = ggml_time_ms();
         condition_params.zero_out_masked = false;
-        auto cond                        = sd->get_learned_condition(condition_params);
+        if (cancelled()) {
+            LOG_INFO("generation cancelled before positive prompt encode");
+            return std::nullopt;
+        }
+        auto cond = sd->get_learned_condition(condition_params);
+        if (cancelled()) {
+            LOG_INFO("generation cancelled during positive prompt encode");
+            return std::nullopt;
+        }
         if (cond.empty()) {
             LOG_ERROR("failed to encode prompt");
             return std::nullopt;
@@ -581,7 +652,15 @@ namespace sd::pipeline {
                     // Keep source latents in CFG, but omit source images from the text encoder.
                     condition_params.ref_images = nullptr;
                 }
+                if (cancelled()) {
+                    LOG_INFO("generation cancelled before negative prompt encode");
+                    return std::nullopt;
+                }
                 uncond = sd->get_learned_condition(condition_params);
+                if (cancelled()) {
+                    LOG_INFO("generation cancelled during negative prompt encode");
+                    return std::nullopt;
+                }
                 if (uncond.empty()) {
                     LOG_ERROR("failed to encode negative prompt");
                     return std::nullopt;
@@ -612,7 +691,15 @@ namespace sd::pipeline {
                 if (use_ref_latent_img_cfg) {
                     condition_params.ref_images = &empty_ref_images;
                 }
+                if (cancelled()) {
+                    LOG_INFO("generation cancelled before image guidance prompt encode");
+                    return std::nullopt;
+                }
                 img_uncond = sd->get_learned_condition(condition_params);
+                if (cancelled()) {
+                    LOG_INFO("generation cancelled during image guidance prompt encode");
+                    return std::nullopt;
+                }
                 if (img_uncond.empty()) {
                     LOG_ERROR("failed to encode image guidance prompt");
                     return std::nullopt;
@@ -679,6 +766,11 @@ namespace sd::pipeline {
                     sd::Tensor<float> layer_latent = sd::ops::slice(final_latents[i], 2, layer_index, layer_index + 1);
                     layer_latent.squeeze_(2);
                     sd::Tensor<float> image = sd->decode_first_stage(layer_latent);
+                    if (sd->get_cancel_flag() == SD_CANCEL_ALL) {
+                        LOG_ERROR("cancelling latent decodings");
+                        cancelled = true;
+                        break;
+                    }
                     if (image.empty()) {
                         LOG_ERROR("decode_first_stage failed for latent %zu layer %d", i + 1, layer_index + 1);
                         return nullptr;
@@ -700,6 +792,11 @@ namespace sd::pipeline {
                     }
                     sd::Tensor<float> frame_latent = sd::ops::slice(final_latents[i], 3, f, f + 1);
                     sd::Tensor<float> image        = sd->decode_first_stage(frame_latent);
+                    if (sd->get_cancel_flag() == SD_CANCEL_ALL) {
+                        LOG_ERROR("cancelling latent decodings");
+                        cancelled = true;
+                        break;
+                    }
                     if (image.empty()) {
                         LOG_ERROR("decode_first_stage failed for AnimateDiff frame %d/%d", f + 1, n_frames);
                         return nullptr;
@@ -708,6 +805,11 @@ namespace sd::pipeline {
                 }
             } else {
                 sd::Tensor<float> image = sd->decode_first_stage(final_latents[i]);
+                if (sd->get_cancel_flag() == SD_CANCEL_ALL) {
+                    LOG_ERROR("cancelling latent decodings");
+                    cancelled = true;
+                    break;
+                }
                 if (image.empty()) {
                     LOG_ERROR("decode_first_stage failed for latent %" PRId64, i + 1);
                     return nullptr;
@@ -901,7 +1003,13 @@ namespace sd::pipeline {
             return false;
         }
 
-        sd->reset_cancel_flag();
+        // 取消标志是粘性的：由调用方在「新一轮操作开始」时显式发 SD_CANCEL_RESET。
+        // 旧实现这里无条件 reset_cancel_flag()，会把「进入 FFI 之前」（批量间隙 /
+        // 预处理）到达的停止请求清掉，导致下一张图仍完整跑完才停。
+        if (sd->get_cancel_flag() == SD_CANCEL_ALL) {
+            LOG_INFO("generation cancelled before start");
+            return false;
+        }
 
         int64_t t0            = ggml_time_ms();
         sd->vae_tiling_params = sd_img_gen_params->vae_tiling_params;

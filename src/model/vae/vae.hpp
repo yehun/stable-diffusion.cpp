@@ -2,6 +2,7 @@
 #define __SD_MODEL_VAE_VAE_HPP__
 
 #include <cmath>
+#include <functional>
 #include <limits>
 
 #include "core/tensor_ggml.hpp"
@@ -15,6 +16,11 @@ protected:
     SDVersion version;
     std::string weight_prefix;
     bool scale_input                                      = true;
+    std::function<bool()> cancel_check_;
+
+    bool is_cancel_requested() const {
+        return cancel_check_ && cancel_check_();
+    }
     virtual sd::Tensor<float> _compute(const int n_threads,
                                        const sd::Tensor<float>& z,
                                        bool decode_graph) = 0;
@@ -130,6 +136,10 @@ protected:
                                     const char* error_message,
                                     bool silent = false) {
         auto on_processing = [&](const sd::Tensor<float>& input_tile) {
+            if (is_cancel_requested()) {
+                LOG_INFO("cancelling VAE tiled compute");
+                return sd::Tensor<float>();
+            }
             auto output_tile = compute_with_temporal_tiling(
                 n_threads,
                 input_tile,
@@ -166,6 +176,12 @@ protected:
     }
 
 public:
+    /// 注入取消检查回调（由 StableDiffusionGGML 绑定到当前上下文取消标志）。
+    /// 分块 VAE 编解码在每个 tile 开始前调用，用于让「停止生成」在 tile 边界生效。
+    void set_cancel_check(std::function<bool()> fn) {
+        cancel_check_ = std::move(fn);
+    }
+
     VAE(SDVersion version,
         ggml_backend_t backend,
         const std::string& weight_prefix                    = "",
@@ -263,6 +279,10 @@ public:
         tiling_params           = resolve_tiling_params(tiling_params);
         sd::Tensor<float> input = x;
         sd::Tensor<float> output;
+        if (is_cancel_requested()) {
+            LOG_INFO("VAE encode cancelled before start");
+            return {};
+        }
         if (scale_input) {
             scale_tensor_to_minus1_1(&input);
         }
@@ -333,6 +353,11 @@ public:
         tiling_params           = resolve_tiling_params(tiling_params);
         sd::Tensor<float> input = x;
         sd::Tensor<float> output;
+
+        if (is_cancel_requested()) {
+            LOG_INFO("VAE decode cancelled before start");
+            return {};
+        }
 
         if (tiling_params.enabled) {
             const int scale_factor = get_scale_factor();

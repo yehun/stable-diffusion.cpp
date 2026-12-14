@@ -214,6 +214,17 @@ namespace Flux3 {
             const auto* extra = diffusion_extra_as<Flux3DiffusionExtra>(params);
             GGML_ASSERT(params.x && params.context && params.timesteps);
             GGML_ASSERT(!config.flow_map || extra->target_timestep);
+            // 文本编码器家族校验：txt_in 的 in_features = context_dim =
+            // out_layers 层数 × TE hidden。错配（如给 Flux.3 Klein 换了
+            // Qwen3-VL-8B 而非官方的 4B）会在 ggml_mul_mat 断言处直接
+            // abort（core dump），这里提前给出人类可读的错误。
+            if (params.context->shape()[0] != config.context_dim) {
+                LOG_ERROR("FLUX.3: text encoder output dim (%" PRId64 ") does not match DiT context_dim (%" PRId64 "). "
+                          "Flux.3 Image Klein expects the Qwen3-VL-4B-Instruct text encoder "
+                          "(embedding_length 2560, out_layers {4,8,12,16,20,24,28,32} stacked)",
+                          (int64_t)params.context->shape()[0], config.context_dim);
+                return {};
+            }
             auto get_graph = [&]() {
                 auto gf   = new_graph_custom(FLUX_GRAPH_SIZE);
                 auto x    = make_input(*params.x);

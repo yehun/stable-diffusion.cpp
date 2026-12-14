@@ -216,6 +216,11 @@ public:
 
     void end_runners();
 
+    /// 归还一轮生成占用的临时显存（工作区 / 暂存参数 / 条件缓存 /
+    /// 后端 buffer cache / 预分配缓冲），让显存回落到「加载模型」时的
+    /// 驻留基线。只能在没有任何生成进行时调用（生成线程收尾处）。
+    void release_generation_memory();
+
     bool reset_runners(const RunnerGroups& groups);
 
     bool refresh_model_sources();

@@ -180,6 +180,12 @@ private:
 public:
     ~ModelManager() override;
 
+    /// 归还一轮生成占用的临时显存：清掉预取块与运行时驻留账本后，强制释放
+    /// compute staging 块和全部参数存储块（生成期间暂存进显存的权重，含首次
+    /// 生成时懒加载进参数后端的常驻块 —— 如文本编码器）。pin / 暂存残留一并
+    /// 归还。只能在没有任何生成进行时调用；被释放的权重会在下次生成时按需重载。
+    void release_transient_memory();
+
     const ModelLoader& loader() const { return model_loader_; }
 
     bool set_loader(ModelLoader loader);

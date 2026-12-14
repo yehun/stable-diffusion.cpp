@@ -223,6 +223,7 @@ static bool execute_sync_img_gen_request(ServerRuntime& runtime,
 
     {
         std::lock_guard<std::mutex> lock(*runtime.sd_ctx_mutex);
+        sd_cancel_generation(runtime.sd_ctx, SD_CANCEL_RESET);
         sd_image_generation_result_t* generated = nullptr;
         generate_image(runtime.sd_ctx, &img_gen_params, &generated);
         results.adopt(generated, runtime.ctx_params->lora_model_dir);

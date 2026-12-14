@@ -1313,6 +1313,20 @@ void ModelManager::erase_params_storage_block(ParamsStorageBlock* block) {
     }
 }
 
+void ModelManager::release_transient_memory() {
+    // 先清账本再释放：预取块 / 运行时驻留对参数块的引用会挡住普通释放路径，
+    // 而这些账本本身就属于「一轮生成」的临时状态（runner_start 会重新登记）。
+    clear_all_prefetched_params();
+    runtime_residencies_.clear();
+    workspace_reclaimers_.clear();
+    release_compute_staging_blocks(true);
+    // 强制释放全部参数存储块：除生成期间分阶段暂存的权重外，还包括首次生成
+    // 才懒加载进参数后端的常驻块（文本编码器等）。这些块在「加载模型」完成
+    // 时尚未存在，归还后显存才真正回落到加载基线；下次生成按需重载。
+    release_params_storage_blocks(true);
+}
+
+
 void ModelManager::release_all() {
     clear_all_prefetched_params();
     runtime_residencies_.clear();

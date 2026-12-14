@@ -165,6 +165,20 @@ void StableDiffusionGGML::end_runners() {
             lora.model->runner_end();
 }
 
+void StableDiffusionGGML::release_generation_memory() {
+    end_runners();
+    if (conditioning_cache_) {
+        conditioning_cache_->clear();
+    }
+    if (model_manager) {
+        model_manager->release_transient_memory();
+    }
+    for (ggml_backend_t backend : backend_manager.all_backends()) {
+        sd_backend_clear_buffer_cache(backend);
+        sd_backend_release_device_memory(backend);
+    }
+}
+
 bool StableDiffusionGGML::reset_runners(const RunnerGroups& groups) {
     conditioning_cache_->clear();
     conditioning_loras_.clear();
@@ -1680,6 +1694,11 @@ std::vector<std::shared_ptr<LoraModel>> StableDiffusionGGML::load_runtime_loras_
                                                                                            std::vector<RuntimeLora>& next_models) {
     std::vector<std::shared_ptr<LoraModel>> module_lora_models;
     for (const auto& lora_spec : loras) {
+        if (get_cancel_flag() == SD_CANCEL_ALL) {
+            LOG_INFO("cancelling LoRA loading");
+            success = false;
+            break;
+        }
         auto cached = std::find_if(runtime_lora_models.begin(), runtime_lora_models.end(), [&](const RuntimeLora& entry) {
             return entry.model != nullptr && entry.module == module && entry.matches(lora_spec);
         });
@@ -1741,6 +1760,10 @@ bool StableDiffusionGGML::apply_loras_at_runtime(const std::vector<ModelManager:
 
     LOG_INFO("apply lora at runtime");
     if (cond_stage_model) {
+        if (get_cancel_flag() == SD_CANCEL_ALL) {
+            LOG_INFO("cancelling runtime LoRA application");
+            return false;
+        }
         auto lora_tensor_filter = [&](const std::string& tensor_name) {
             if (is_cond_stage_model_name(tensor_name)) {
                 return true;
@@ -1761,6 +1784,10 @@ bool StableDiffusionGGML::apply_loras_at_runtime(const std::vector<ModelManager:
         }
     }
     if (diffusion_model) {
+        if (get_cancel_flag() == SD_CANCEL_ALL) {
+            LOG_INFO("cancelling runtime LoRA application");
+            return false;
+        }
         auto lora_tensor_filter = [&](const std::string& tensor_name) {
             if (is_diffusion_model_name(tensor_name)) {
                 return true;
@@ -1782,6 +1809,10 @@ bool StableDiffusionGGML::apply_loras_at_runtime(const std::vector<ModelManager:
     }
 
     if (first_stage_model) {
+        if (get_cancel_flag() == SD_CANCEL_ALL) {
+            LOG_INFO("cancelling runtime LoRA application");
+            return false;
+        }
         auto lora_tensor_filter = [&](const std::string& tensor_name) {
             if (is_first_stage_model_name(tensor_name)) {
                 return true;
@@ -1812,6 +1843,10 @@ void StableDiffusionGGML::lora_stat() {
 }
 
 bool StableDiffusionGGML::apply_loras(const sd_lora_t* loras, uint32_t lora_count) {
+    if (get_cancel_flag() == SD_CANCEL_ALL) {
+        LOG_INFO("cancelling LoRA apply before start");
+        return false;
+    }
     std::vector<ModelManager::LoraSpec> all_loras;
     all_loras.reserve(lora_count);
     for (uint32_t i = 0; i < lora_count; i++) {
@@ -1835,6 +1870,11 @@ bool StableDiffusionGGML::apply_loras(const sd_lora_t* loras, uint32_t lora_coun
     end_runners();
     clear_lora_adapters();
     if (!model_manager->prepare_lora_sources(all_loras)) {
+        conditioning_cache_->clear();
+        return false;
+    }
+    if (get_cancel_flag() == SD_CANCEL_ALL) {
+        LOG_INFO("cancelling LoRA apply after loading sources");
         conditioning_cache_->clear();
         return false;
     }
@@ -2989,6 +3029,9 @@ int StableDiffusionGGML::align_video_frames(int frames) {
 }
 
 sd::Tensor<float> StableDiffusionGGML::encode_to_vae_latents(const sd::Tensor<float>& x) {
+    if (first_stage_model) {
+        first_stage_model->set_cancel_check([this]() { return get_cancel_flag() == SD_CANCEL_ALL; });
+    }
     auto latents = first_stage_model->encode(n_threads, x, vae_tiling_params, circular_x, circular_y);
     if (latents.empty()) {
         return {};
@@ -3017,6 +3060,7 @@ sd::Tensor<float> StableDiffusionGGML::decode_first_stage(const sd::Tensor<float
                                             : x;
     auto latents                      = first_stage_model->diffusion_to_vae_latents(image_latents);
     auto tiling_params                = first_stage_model->resolve_tiling_params(vae_tiling_params);
+    first_stage_model->set_cancel_check([this]() { return get_cancel_flag() == SD_CANCEL_ALL; });
     const bool prefer_temporal_tiling = decode_video && latents.dim() == 5 && latents.shape()[2] > 1 &&
                                         first_stage_model->can_temporal_tile_decode();
     for (;;) {
@@ -3209,6 +3253,41 @@ RefImageParams StableDiffusionGGML::resolve_ref_image_params(const char* ref_ima
             }
             if (valid && !sd_version_is_minimax_h3(version)) {
                 LOG_WARN("ref_image_size is only supported by MiniMax-H3 for now");
+            }
+        } else if (key.size() > 1 && key.find('.') != std::string::npos) {
+            // Per-image override: "<index>.<key>" (0-based reference image
+            // index), e.g. "1.pass_to_dit=false" zeroes the VAE latent of
+            // reference image 1 before it reaches the DiT while keeping its
+            // VLM semantic conditioning (the vision-slot layout contract is
+            // untouched, so Qwen Image 2.1 keeps working).
+            size_t dot          = key.find('.');
+            std::string idx_str = key.substr(0, dot);
+            std::string sub_key = key.substr(dot + 1);
+            int index           = -1;
+            if (parse_strict_int(idx_str, index) && index >= 0
+                && (sub_key == "pass_to_dit" || sub_key == "pass_to_dit_scale")) {
+                float scale = 1.0f;
+                bool ok     = false;
+                if (sub_key == "pass_to_dit") {
+                    bool enabled = true;
+                    if (parse_strict_bool(value, enabled)) {
+                        ok    = true;
+                        scale = enabled ? 1.0f : 0.0f;
+                    }
+                } else if (parse_strict_float(value, scale)) {
+                    ok = true;
+                }
+                if (!ok) {
+                    LOG_WARN("ignoring invalid reference image arg '%s=%s'", key.c_str(), value.c_str());
+                } else {
+                    scale = std::max(0.0f, std::min(1.0f, scale));
+                    if (params.per_image_latent_scale.size() <= static_cast<size_t>(index)) {
+                        params.per_image_latent_scale.resize(static_cast<size_t>(index) + 1, 1.0f);
+                    }
+                    params.per_image_latent_scale[static_cast<size_t>(index)] = scale;
+                }
+            } else {
+                LOG_WARN("ignoring unknown reference image arg '%s'", key.c_str());
             }
         } else if (key != "preset" && key != "vlm_size") {
             LOG_WARN("ignoring unknown reference image arg '%s'", key.c_str());

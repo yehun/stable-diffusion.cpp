@@ -37,6 +37,20 @@ struct RefImageParams {
     bool vae_center_crop               = false;
     bool vlm_use_vae_input             = false;
     RefImageSizeMode ref_image_size    = RefImageSizeMode::MATCH;
+    // Per-image DiT-latent attenuation, set via ref_image_args
+    // "<index>.pass_to_dit=false" (scale 0) or "<index>.pass_to_dit_scale=f"
+    // (0..1, 0-based reference image index). The image keeps its VLM semantic
+    // conditioning, but the VAE latent handed to the DiT is multiplied by the
+    // scale (shape preserved so layout contracts such as QwenImage21Layout
+    // keep holding). Use case: pose/mannequin references whose full-strength
+    // pixel latent dominates the edit (copy) while scale 0 makes the edit
+    // model ignore them entirely (copy of the first image instead) -- values
+    // in between trade off pose adherence vs. copy bias. Default = all on.
+    std::vector<float> per_image_latent_scale;
+
+    float latent_scale(size_t index) const {
+        return index < per_image_latent_scale.size() ? per_image_latent_scale[index] : 1.0f;
+    }
 };
 
 const std::unordered_map<std::string, RefImageParams> REF_IMAGE_PRESETS = {

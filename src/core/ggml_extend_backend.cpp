@@ -612,6 +612,28 @@ void sd_backend_set_buffer_cache_enabled(ggml_backend_t backend, bool enabled) {
     }
 }
 
+std::vector<ggml_backend_t> SDBackendManager::all_backends() const {
+    std::vector<ggml_backend_t> out;
+    out.reserve(backends_.size());
+    for (const auto& entry : backends_) {
+        out.push_back(entry.second.get());
+    }
+    return out;
+}
+
+void sd_backend_release_device_memory(ggml_backend_t backend) {
+    auto dev = backend != nullptr ? ggml_backend_get_device(backend) : nullptr;
+    if (dev == nullptr) {
+        return;
+    }
+    auto reg                 = ggml_backend_dev_backend_reg(dev);
+    using ReleaseDevicMemory = void (*)(ggml_backend_t);
+    auto fn                  = reinterpret_cast<ReleaseDevicMemory>(ggml_backend_reg_get_proc_address(reg, "ggml_backend_release_device_memory"));
+    if (fn != nullptr) {
+        fn(backend);
+    }
+}
+
 void sd_backend_clear_buffer_cache(ggml_backend_t backend) {
     auto dev = backend != nullptr ? ggml_backend_get_device(backend) : nullptr;
     if (dev == nullptr) {

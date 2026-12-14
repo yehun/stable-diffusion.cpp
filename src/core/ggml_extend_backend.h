@@ -70,6 +70,9 @@ public:
 
     std::vector<ggml_backend_t> runtime_backends(SDBackendModule module);
 
+    /// 当前已创建的全部 backend 实例（供生成收尾统一归还临时显存）
+    std::vector<ggml_backend_t> all_backends() const;
+
     SDSplitMode split_mode(SDBackendModule module) const;
     ggml_backend_buffer_type_t split_buffer_type(ggml_backend_t backend,
                                                  const std::vector<float>& tensor_split);
@@ -98,6 +101,7 @@ ggml_backend_t sd_backend_cpu_init();
 bool sd_backend_cpu_set_n_threads(ggml_backend_t backend_cpu, int n_threads);
 void sd_backend_set_buffer_cache_enabled(ggml_backend_t backend, bool enabled);
 void sd_backend_clear_buffer_cache(ggml_backend_t backend);
+void sd_backend_release_device_memory(ggml_backend_t backend);
 
 ggml_status sd_backend_graph_compute_with_eval_callback(ggml_backend_t backend,
                                                         ggml_cgraph* gf,

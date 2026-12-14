@@ -564,6 +564,8 @@ SD_API void free_sd_video_generation_result(sd_video_generation_result_t* result
 
 enum sd_cancel_mode_t {
     // Stop the current generation as soon as possible.
+    // The flag is sticky: it stays set across nested calls (e.g. ADetailer), and
+    // callers must issue SD_CANCEL_RESET before starting a new generation.
     SD_CANCEL_ALL,
     // Finish the current image sample, then skip additional batch latents and return completed images.
     SD_CANCEL_NEW_LATENTS,
@@ -572,6 +574,15 @@ enum sd_cancel_mode_t {
 };
 
 SD_API void sd_cancel_generation(sd_ctx_t* sd_ctx, enum sd_cancel_mode_t mode);
+
+/**
+ * Release transient VRAM acquired during generation (compute workspace,
+ * staged params, backend buffer cache, preallocated scratch buffers),
+ * so the device returns to the residency baseline present right after
+ * model load. Only call while NO generation is running (e.g. from the
+ * generation worker thread after a batch finishes or is cancelled).
+ */
+SD_API void sd_release_generation_memory(sd_ctx_t* sd_ctx);
 
 SD_API void sd_vid_gen_params_init(sd_vid_gen_params_t* sd_vid_gen_params);
 SD_API bool generate_video(sd_ctx_t* sd_ctx,

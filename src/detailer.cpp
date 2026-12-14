@@ -19,6 +19,9 @@ struct adetailer_ctx_t {
     ADetailerGGML* detailer = nullptr;
 };
 
+// 定义在 stable-diffusion.cpp：查询当前 sd_ctx 的粘性取消标志。
+bool sd_internal_cancel_requested(sd_ctx_t* sd_ctx);
+
 struct LetterboxInput {
     sd::Tensor<float> tensor;
     float scale = 1.f;
@@ -932,10 +935,18 @@ bool adetail_image(adetailer_ctx_t* context,
         return false;
     }
 
+    if (sd_internal_cancel_requested(sd_ctx)) {
+        LOG_INFO("ADetailer cancelled before start");
+        return false;
+    }
     auto resolved_inpaint = *inpaint_params;
     resolved_inpaint.seed = sd::pipeline::resolve_seed(resolved_inpaint.seed);
     const auto info       = sd::adetailer_generation_info(*public_params, resolved_inpaint);
     auto detections       = context->detailer->predict(input_image, params);
+    if (sd_internal_cancel_requested(sd_ctx)) {
+        LOG_INFO("ADetailer cancelled during detection");
+        return false;
+    }
     filter_and_sort_detections(&detections, input_image.width, input_image.height, params);
     auto masks = make_masks(detections, input_image.width, input_image.height, params);
 
@@ -947,6 +958,10 @@ bool adetail_image(adetailer_ctx_t* context,
     std::unique_ptr<uint8_t, decltype(&free)> current_owner(current.data, &free);
     int applied = 0;
     for (size_t i = 0; i < masks.size(); ++i) {
+        if (sd_internal_cancel_requested(sd_ctx)) {
+            LOG_INFO("ADetailer cancelled before mask %zu/%zu", i + 1, masks.size());
+            return false;
+        }
         std::string prompt          = resolve_prompt(params.prompt, inpaint_params->prompt, static_cast<int>(i));
         std::string negative_prompt = resolve_prompt(params.negative_prompt,
                                                      inpaint_params->negative_prompt,
@@ -1006,10 +1021,21 @@ bool adetail_image(adetailer_ctx_t* context,
             generation.sample_params.scheduler = params.scheduler;
         }
 
+        if (sd_internal_cancel_requested(sd_ctx)) {
+            LOG_INFO("ADetailer cancelled before inpainting mask %zu/%zu", i + 1, masks.size());
+            free(local_image.data);
+            free(local_mask.data);
+            return false;
+        }
         sd_image_generation_result_t* generated = nullptr;
         bool success                            = generate_image(sd_ctx, &generation, &generated);
         free(local_image.data);
         free(local_mask.data);
+        if (sd_internal_cancel_requested(sd_ctx)) {
+            LOG_INFO("ADetailer cancelled during inpainting mask %zu/%zu", i + 1, masks.size());
+            free_sd_image_generation_result(generated);
+            return false;
+        }
         if (!success || generated == nullptr || generated->count <= 0 || generated->items[0].image.data == nullptr) {
             free_sd_image_generation_result(generated);
             return false;

@@ -278,6 +278,7 @@ bool execute_img_gen_job(ServerRuntime& runtime,
             return false;
         }
         JobCancellationMonitor cancellation(runtime.sd_ctx, job);
+        sd_cancel_generation(runtime.sd_ctx, SD_CANCEL_RESET);
         set_preview_callback(job);
         sd_image_generation_result_t* generated = nullptr;
         generate_image(runtime.sd_ctx, &params, &generated);

@@ -692,6 +692,18 @@ SD_API void sd_cancel_generation(sd_ctx_t* sd_ctx, enum sd_cancel_mode_t mode) {
     }
 }
 
+SD_API void sd_release_generation_memory(sd_ctx_t* sd_ctx) {
+    if (sd_ctx && sd_ctx->sd) {
+        sd_ctx->sd->release_generation_memory();
+    }
+}
+
+// 内部查询（不对外暴露）：供 detailer 等内部链路在长循环里检查取消标志。
+bool sd_internal_cancel_requested(sd_ctx_t* sd_ctx) {
+    return sd_ctx != nullptr && sd_ctx->sd != nullptr &&
+           sd_ctx->sd->get_cancel_flag() == SD_CANCEL_ALL;
+}
+
 void free_sd_audio(sd_audio_t* audio) {
     if (audio == nullptr) {
         return;
