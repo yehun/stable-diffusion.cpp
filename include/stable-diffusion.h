@@ -495,6 +495,7 @@ enum {
     SD_PROGRESS_SAMPLE = 0,  // 采样步（diffusion 去噪循环）
     SD_PROGRESS_TILE   = 1,  // VAE 分块编码 / 解码 tile（tiling 通路）
     SD_PROGRESS_LOAD   = 2,  // 权重加载（字节 / 张量进度）
+    SD_PROGRESS_SEGMENT = 3, // 分段图执行（ggml_runner 逐段执行，VRAM 分块流式时的细粒度反馈）
 };
 
 typedef struct {

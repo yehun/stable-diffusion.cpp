@@ -147,16 +147,27 @@ namespace sd::backend_fit {
             device.free_bytes = (int64_t)free_bytes;
 
             float gib = budgets.default_gib;
+            bool explicit_budget = false;
             auto it   = budgets.backend_gib.find(budget_key(device.name));
             if (it != budgets.backend_gib.end()) {
-                gib = it->second;
+                gib            = it->second;
+                explicit_budget = true;
             }
             if (gib > 0.f) {
                 device.budget_bytes = (int64_t)std::min(gib * 1024.0 * MiB, (double)device.free_bytes);
             } else if (gib < 0.f) {
                 device.budget_bytes = (int64_t)std::max<double>(device.free_bytes + gib * 1024.0 * MiB, 0);
             } else {
-                device.budget_bytes = std::max<int64_t>(device.free_bytes - 512 * MiB, 0);
+                // gib == 0：显式 "Device=0" = 禁用该设备（budget 0 → 不参与
+                // main device 选择与 params 的 OTHER_GPU 落位）；未指定设备
+                // （default_gib 兜底 0）保持 free - 512MiB 的历史默认。
+                // 背景（2026-12-17 Windows 真机）：auto-fit 曾把 VAE params
+                // 溢出到核显 Vulkan1，而 HD 630 的逻辑设备创建报
+                // ErrorExtensionNotPresent，加载整体失败 —— 调用方需要能
+                // 确定性地把非执行设备排除出预算分配。
+                device.budget_bytes = explicit_budget
+                                          ? 0
+                                          : std::max<int64_t>(device.free_bytes - 512 * MiB, 0);
             }
             out.push_back(std::move(device));
         }

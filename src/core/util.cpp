@@ -637,6 +637,12 @@ void pretty_progress(int step, int steps, float time) {
     pretty_progress_kind(step, steps, time, SD_PROGRESS_SAMPLE);
 }
 
+void pretty_segment_progress(int index, int total) {
+    if (sd_progress_cb_v2) {
+        sd_progress_cb_v2(index, total, 0.f, SD_PROGRESS_SEGMENT, sd_progress_cb_v2_data);
+    }
+}
+
 void pretty_bytes_progress(int step, int steps, uint64_t bytes_processed, float elapsed_seconds) {
     if (sd_progress_cb_v2) {
         float time = elapsed_seconds / (step + 1e-6f);

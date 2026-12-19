@@ -9,6 +9,7 @@
 #include "core/ggml_tensor_utils.h"
 #include "core/layer_split_partition.h"
 #include "core/segment_graph_bindings.h"
+#include "core/util.h"
 #include "core/segment_weight_pipeline.h"
 
 using namespace sd;
@@ -1029,6 +1030,8 @@ std::optional<Tensor<float>> GGMLRunner::execute_graph(ggml_cgraph* graph, int n
         }
         LOG_DEBUG("%s executing segment %zu/%zu: %s", get_desc().c_str(),
                   index + 1, plan.segments.size(), segment.group_name.c_str());
+        pretty_segment_progress(static_cast<int>(index + 1),
+                                static_cast<int>(plan.segments.size()));
         if (!execute_segment(segment_graph, n_threads, [&]() { weights.submit_next(); })) {
             return fail_segment("execution");
         }

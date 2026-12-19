@@ -90,6 +90,8 @@ void pretty_progress(int step, int steps, float time);
 // 否则消费方无法区分「采样步」与「解码 tile」（两者复用同一回调）。
 void pretty_progress_kind(int step, int steps, float time, int kind);
 void pretty_bytes_progress(int step, int steps, uint64_t bytes_processed, float elapsed_seconds);
+// 分段图执行进度：只走 v2 回调（旧回调 / 控制台不打印，分段是秒级高频事件）。
+void pretty_segment_progress(int index, int total);
 
 void log_printf(sd_log_level_t level, const char* file, int line, const char* format, ...);
 void sd_ggml_log_callback(ggml_log_level level, const char* text, void*);

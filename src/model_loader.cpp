@@ -1411,7 +1411,12 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
             }
             size_t curr_num       = total_tensors_processed + current_idx;
             float elapsed_seconds = (ggml_time_ms() - t_start) / 1000.0f;
-            if (log_progress && total_tensors_to_process > 0) {
+            // 部分加载（target_tensor_names 非空 = VRAM 不足时的分块流式推理，
+            // 每个 transformer block 重新加载自己的几个张量）不发用户级进度：
+            // 每段都从 0 跑到 100%，会把消费方（UI 进度条）钉在满格并淹没
+            // 采样步事件（2026-12-19 yehun-diffusion「加载权重 100%」卡死根因）。
+            // 只有整模加载（target_tensor_names == nullptr）才报加载进度。
+            if (log_progress && total_tensors_to_process > 0 && target_tensor_names == nullptr) {
                 pretty_bytes_progress(static_cast<int>(curr_num),
                                       static_cast<int>(total_tensors_to_process),
                                       bytes_processed.load(),
@@ -1429,7 +1434,7 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
             break;
         }
         total_tensors_processed += tensors_to_process.size();
-        if (log_progress && total_tensors_to_process > 0) {
+        if (log_progress && total_tensors_to_process > 0 && target_tensor_names == nullptr) {
             pretty_bytes_progress(static_cast<int>(total_tensors_processed),
                                   static_cast<int>(total_tensors_to_process),
                                   bytes_processed.load(),
