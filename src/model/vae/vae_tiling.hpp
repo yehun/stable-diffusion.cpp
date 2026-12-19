@@ -1,6 +1,8 @@
 #ifndef __SD_MODEL_VAE_VAE_TILING_HPP__
 #define __SD_MODEL_VAE_VAE_TILING_HPP__
 
+#include "config.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <utility>
@@ -36,7 +38,7 @@ struct VAETemporalTilePlan {
     std::vector<VAETemporalTile> tiles;
 };
 
-inline VAETemporalTilingConfig resolve_vae_temporal_tiling_config(const sd_tiling_params_t& params,
+inline VAETemporalTilingConfig resolve_vae_temporal_tiling_config(const sd::TilingConfig& params,
                                                                   int default_tile_frames,
                                                                   int default_overlap) {
     VAETemporalTilingConfig config;
@@ -116,20 +118,29 @@ inline sd::Tensor<float> process_vae_temporal_tiles(const sd::Tensor<float>& inp
     return output;
 }
 
-template <typename Fn>
-inline sd::Tensor<float> process_vae_temporal_tiles_blended(const sd::Tensor<float>& input,
-                                                            const VAETemporalTilePlan& plan,
-                                                            int output_scale,
-                                                            Fn&& on_processing) {
-    GGML_ASSERT(output_scale >= 1);
-    const int64_t output_frames = 1 + (input.shape()[2] - 1) * output_scale;
-    const int overlap_frames    = plan.overlap > 0 ? 1 + (plan.overlap - 1) * output_scale : 0;
-    std::vector<float> weights(static_cast<size_t>(output_frames), 0.f);
-    sd::Tensor<float> output;
-
+inline float vae_temporal_weight(const VAETemporalTile& tile, int64_t frame, int64_t tile_frames, int64_t overlap_frames) {
     auto smootherstep = [](float value) {
         return value * value * value * (value * (value * 6.f - 15.f) + 10.f);
     };
+
+    float weight = 1.f;
+    if (!tile.first && frame < overlap_frames)
+        weight *= smootherstep(static_cast<float>(frame + 1) / static_cast<float>(overlap_frames + 1));
+    if (!tile.last && frame >= tile_frames - overlap_frames)
+        weight *= smootherstep(static_cast<float>(tile_frames - frame) / static_cast<float>(overlap_frames + 1));
+    return weight;
+}
+
+template <typename FrameCount, typename FrameOffset, typename Fn>
+inline sd::Tensor<float> process_vae_temporal_tiles_blended(const sd::Tensor<float>& input,
+                                                            const VAETemporalTilePlan& plan,
+                                                            FrameCount frame_count,
+                                                            FrameOffset frame_offset,
+                                                            Fn&& on_processing) {
+    const int64_t output_frames  = frame_count(input.shape()[2]);
+    const int64_t overlap_frames = frame_count(plan.overlap);
+    std::vector<float> weights(static_cast<size_t>(output_frames), 0.f);
+    sd::Tensor<float> output;
 
     for (const auto& tile : plan.tiles) {
         auto input_tile  = sd::ops::slice(input, 2, tile.start, tile.end);
@@ -138,7 +149,7 @@ inline sd::Tensor<float> process_vae_temporal_tiles_blended(const sd::Tensor<flo
             return {};
         }
 
-        const int64_t expected_tile_frames = 1 + (input_tile.shape()[2] - 1) * output_scale;
+        const int64_t expected_tile_frames = frame_count(input_tile.shape()[2]);
         if (output_tile.dim() < 3 || output_tile.shape()[2] != expected_tile_frames) {
             LOG_ERROR("unexpected temporal tile output shape: expected %lld frames, got %lld",
                       (long long)expected_tile_frames,
@@ -165,21 +176,12 @@ inline sd::Tensor<float> process_vae_temporal_tiles_blended(const sd::Tensor<flo
             }
         }
 
-        const int64_t output_start = tile.start * output_scale;
+        const int64_t output_start = frame_offset(tile.start);
         const int64_t inner        = output.shape()[0] * output.shape()[1];
         const int64_t outer        = output.numel() / (inner * output.shape()[2]);
         const int64_t tile_frames  = output_tile.shape()[2];
         for (int64_t frame = 0; frame < tile_frames; ++frame) {
-            float weight = 1.f;
-            if (!tile.first && overlap_frames > 0 && frame < overlap_frames) {
-                weight *= smootherstep(static_cast<float>(frame + 1) /
-                                       static_cast<float>(overlap_frames + 1));
-            }
-            if (!tile.last && overlap_frames > 0 && frame >= tile_frames - overlap_frames) {
-                weight *= smootherstep(static_cast<float>(tile_frames - frame) /
-                                       static_cast<float>(overlap_frames + 1));
-            }
-
+            const float weight         = vae_temporal_weight(tile, frame, tile_frames, overlap_frames);
             const int64_t output_frame = output_start + frame;
             GGML_ASSERT(output_frame >= 0 && output_frame < output_frames);
             weights[static_cast<size_t>(output_frame)] += weight;
@@ -212,6 +214,17 @@ inline sd::Tensor<float> process_vae_temporal_tiles_blended(const sd::Tensor<flo
         }
     }
     return output;
+}
+
+template <typename Fn>
+inline sd::Tensor<float> process_vae_temporal_tiles_blended(const sd::Tensor<float>& input,
+                                                            const VAETemporalTilePlan& plan,
+                                                            int output_scale,
+                                                            Fn&& on_processing) {
+    GGML_ASSERT(output_scale >= 1);
+    auto frame_count  = [&](int64_t frames) { return frames > 0 ? 1 + (frames - 1) * output_scale : 0; };
+    auto frame_offset = [&](int64_t start) { return start * output_scale; };
+    return process_vae_temporal_tiles_blended(input, plan, frame_count, frame_offset, std::forward<Fn>(on_processing));
 }
 
 #endif  // __SD_MODEL_VAE_VAE_TILING_HPP__
