@@ -177,7 +177,9 @@ sd::Tensor<float> process_tiles_2d(const sd::Tensor<float>& input,
     if (!silent) {
         LOG_VERBOSE("num tiles : %d, %d ", static_cast<int>(tiles_x.size()), static_cast<int>(tiles_y.size()));
         LOG_VERBOSE("processing %i tiles", num_tiles);
-        pretty_progress(0, num_tiles, 0.0f);
+        // tile 进度必须标注事件类型：step/steps 是「tile 数」而非采样步，
+        // 不标注会冒充采样步进度（16 步采样被显示成「第 8 / 8 步」解码头）
+        pretty_progress_kind(0, num_tiles, 0.0f, SD_PROGRESS_TILE);
     }
     for (const auto& y : tiles_y) {
         for (const auto& x : tiles_x) {
@@ -200,7 +202,7 @@ sd::Tensor<float> process_tiles_2d(const sd::Tensor<float>& input,
                                y.overlap_before * scale_out, y.overlap_after * scale_out);
             ++tile_count;
             if (!silent) {
-                pretty_progress(tile_count, num_tiles, (ggml_time_ms() - t1) / 1000.0f);
+                pretty_progress_kind(tile_count, num_tiles, (ggml_time_ms() - t1) / 1000.0f, SD_PROGRESS_TILE);
             }
         }
     }

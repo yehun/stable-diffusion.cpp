@@ -594,7 +594,17 @@ static void print_progress_line(int step, int steps, const std::string& speed_te
 static int show_eta      = -1;  // -1 - estimate duration, 0 - hide, 1 - show
 static float passed_time = 0.f;
 
-void pretty_progress(int step, int steps, float time) {
+// v2 进度回调：在旧回调（step/steps/time 三元）之上补充**事件类型**。
+// 采样步 / VAE 分块 tile / 权重加载此前复用同一个回调，消费方只能靠
+// steps 数值猜身份（tile 总数撞上采样步数时必然误判）。
+static sd_progress_cb_v2_t sd_progress_cb_v2      = nullptr;
+static void* sd_progress_cb_v2_data               = nullptr;
+
+void pretty_progress_kind(int step, int steps, float time, int kind) {
+    if (sd_progress_cb_v2) {
+        sd_progress_cb_v2(step, steps, time, kind, sd_progress_cb_v2_data);
+        return;
+    }
     if (sd_progress_cb) {
         sd_progress_cb(step, steps, time, sd_progress_cb_data);
         return;
@@ -623,7 +633,16 @@ void pretty_progress(int step, int steps, float time) {
     print_progress_line(step, steps, sd_format("%.2f%s", speed, unit), '=', true, remainder_text);
 }
 
+void pretty_progress(int step, int steps, float time) {
+    pretty_progress_kind(step, steps, time, SD_PROGRESS_SAMPLE);
+}
+
 void pretty_bytes_progress(int step, int steps, uint64_t bytes_processed, float elapsed_seconds) {
+    if (sd_progress_cb_v2) {
+        float time = elapsed_seconds / (step + 1e-6f);
+        sd_progress_cb_v2(step, steps, time, SD_PROGRESS_LOAD, sd_progress_cb_v2_data);
+        return;
+    }
     if (sd_progress_cb) {
         float time = elapsed_seconds / (step + 1e-6f);
         sd_progress_cb(step, steps, time, sd_progress_cb_data);
@@ -721,6 +740,10 @@ void sd_set_progress_callback(sd_progress_cb_t cb, void* data) {
     sd_progress_cb      = cb;
     sd_progress_cb_data = data;
 }
+void sd_set_progress_callback_v2(sd_progress_cb_v2_t cb, void* data) {
+    sd_progress_cb_v2      = cb;
+    sd_progress_cb_v2_data = data;
+}
 void sd_set_preview_callback(sd_preview_cb_t cb, preview_t mode, int interval, bool denoised, bool noisy, void* data) {
     sd_preview_info     = {};
     sd_preview_cb       = cb;
@@ -780,6 +803,13 @@ sd_progress_cb_t sd_get_progress_callback() {
 }
 void* sd_get_progress_callback_data() {
     return sd_progress_cb_data;
+}
+
+sd_progress_cb_v2_t sd_get_progress_callback_v2() {
+    return sd_progress_cb_v2;
+}
+void* sd_get_progress_callback_v2_data() {
+    return sd_progress_cb_v2_data;
 }
 
 sd_image_t tensor_to_sd_image(const sd::Tensor<float>& tensor, int frame_index) {

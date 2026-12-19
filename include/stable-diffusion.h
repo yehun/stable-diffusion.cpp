@@ -486,7 +486,16 @@ struct ggml_tensor;
 
 typedef void (*sd_log_cb_t)(enum sd_log_level_t level, const char* text, void* data);
 typedef void (*sd_progress_cb_t)(int step, int steps, float time, void* data);
+typedef void (*sd_progress_cb_v2_t)(int step, int steps, float time, int kind, void* data);
 typedef void (*sd_preview_cb_t)(int step, int frame_count, sd_image_t* frames, bool is_noisy, void* data);
+
+// v2 进度回调的事件类型：采样步 / VAE 分块 tile / 权重加载此前复用同一个
+// 回调，消费方只能靠 steps 数值猜身份（tile 总数撞上采样步数时必然误判）。
+enum {
+    SD_PROGRESS_SAMPLE = 0,  // 采样步（diffusion 去噪循环）
+    SD_PROGRESS_TILE   = 1,  // VAE 分块编码 / 解码 tile（tiling 通路）
+    SD_PROGRESS_LOAD   = 2,  // 权重加载（字节 / 张量进度）
+};
 
 typedef struct {
     int sample_pass;
@@ -496,6 +505,8 @@ typedef bool (*sd_graph_eval_callback_t)(struct ggml_tensor* t, bool ask, void* 
 
 SD_API void sd_set_log_callback(sd_log_cb_t sd_log_cb, void* data);
 SD_API void sd_set_progress_callback(sd_progress_cb_t cb, void* data);
+// v2：带事件类型的进度回调。注册后旧回调不再被调用（二选一）。
+SD_API void sd_set_progress_callback_v2(sd_progress_cb_v2_t cb, void* data);
 // In each sampling pass, a positive interval previews every Nth denoiser step, while a
 // negative interval previews only completed logical step -interval. Zero previews the final
 // completed step of the first sampling pass (base-resolution or high-noise).

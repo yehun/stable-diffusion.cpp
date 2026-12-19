@@ -85,6 +85,10 @@ bool parse_strict_int(const std::string& text, int& value);
 bool parse_strict_bool(const std::string& text, bool& value);
 
 void pretty_progress(int step, int steps, float time);
+// 带事件类型的进度上报（SD_PROGRESS_SAMPLE / TILE / LOAD）：
+// pretty_progress 是 SAMPLE 的包装；tiling 等非采样通路必须用本函数标注，
+// 否则消费方无法区分「采样步」与「解码 tile」（两者复用同一回调）。
+void pretty_progress_kind(int step, int steps, float time, int kind);
 void pretty_bytes_progress(int step, int steps, uint64_t bytes_processed, float elapsed_seconds);
 
 void log_printf(sd_log_level_t level, const char* file, int line, const char* format, ...);
@@ -101,6 +105,8 @@ std::vector<std::pair<std::string, float>> split_quotation_attention(
 
 sd_progress_cb_t sd_get_progress_callback();
 void* sd_get_progress_callback_data();
+sd_progress_cb_v2_t sd_get_progress_callback_v2();
+void* sd_get_progress_callback_v2_data();
 
 void sd_begin_preview_pass(int total_steps);
 sd_preview_cb_t sd_get_preview_callback();
