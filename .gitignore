@@ -23,3 +23,32 @@ preview.png
 CLAUDE.local.md
 .agents/
 .codex/
+
+# ===== 编译产物 =====
+*.o
+*.obj
+*.dll
+*.dylib
+*.pdb
+*.ilk
+*.exp
+compile_commands.json
+dist/
+
+# ===== 与 sd.cpp 无关的本地文件 / 工具目录 =====
+# 编辑器 / Agent 工作目录
+.workbuddy/
+.zcode/
+.mimosa/
+.agent/
+.mimocode/
+.cortexkit/
+.zed/
+# 系统杂项
+.DS_Store
+Thumbs.db
+# 压缩包 / 临时产物
+*.zip
+*.7z
+*.tar.gz
+*.rar
